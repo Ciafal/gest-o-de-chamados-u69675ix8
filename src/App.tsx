@@ -7,6 +7,9 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import Index from './pages/Index'
 import NotFound from './pages/NotFound'
 import Layout from './components/Layout'
+import NewTicket from './pages/NewTicket'
+import TicketsBoard from './pages/TicketsBoard'
+import TicketDetail from './pages/TicketDetail'
 
 // ONLY IMPORT AND RENDER WORKING PAGES, NEVER ADD PLACEHOLDER COMPONENTS OR PAGES IN THIS FILE
 // AVOID REMOVING ANY CONTEXT PROVIDERS FROM THIS FILE (e.g. TooltipProvider, Toaster, Sonner)
@@ -20,6 +23,9 @@ const App = () => (
         <Routes>
           <Route element={<Layout />}>
             <Route path="/" element={<Index />} />
+            <Route path="/abrir-chamado" element={<NewTicket />} />
+            <Route path="/chamados" element={<TicketsBoard />} />
+            <Route path="/chamados/:id" element={<TicketDetail />} />
             {/* ADD ALL CUSTOM ROUTES MUST BE ADDED HERE */}
           </Route>
           <Route path="*" element={<NotFound />} />

@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useForm } from 'react-hook-form'
-import { z } from 'zod'
+
 import {
   PlusCircle,
   Upload,
@@ -51,29 +51,22 @@ import type {
   TicketCategoryRecord,
   SlaPolicyRecord,
   TicketPriority,
+  UserRecord,
 } from '@/types/tickets'
 import { PRIORITY_LABELS } from '@/types/tickets'
-
-const newTicketSchema = z.object({
-  title: z
-    .string()
-    .min(5, 'O título do chamado deve conter pelo menos 5 caracteres')
-    .max(150, 'Título muito longo'),
-  description: z.string().min(10, 'Descreva com detalhes o problema ou solicitação'),
-  company: z.string().min(1, 'Selecione a empresa'),
-  unit: z.string().min(1, 'Informe a unidade ou galpão'),
-  department: z.string().min(1, 'Informe o setor'),
-  team_id: z.string().min(1, 'Selecione a equipe responsável'),
-  category_id: z.string().min(1, 'Selecione a categoria'),
-  subcategory: z.string().optional(),
-  priority: z.enum(['low', 'medium', 'high', 'urgent', 'critical']),
-  impact: z.enum(['low', 'medium', 'high']),
-  urgency: z.enum(['low', 'medium', 'high']),
-  scheduled_date: z.string().optional(),
-  estimated_hours: z.number().min(0).optional(),
-})
-
-type NewTicketFormValues = z.infer<typeof newTicketSchema>
+import {
+  newTicketSchema,
+  type NewTicketFormValues,
+  REQUIRABLE_FIELD_LABELS,
+  parseRequiredFields,
+  isEmptyFieldValue,
+  parseTags,
+  createAttachmentItem,
+  revokeAttachmentItem,
+  MAX_ATTACHMENT_BYTES,
+  type AttachmentItem,
+} from '@/components/tickets/ticketFormModel'
+import { TicketExtraFields } from '@/components/tickets/TicketExtraFields'
 
 export default function NewTicket() {
   const navigate = useNavigate()
@@ -82,22 +75,24 @@ export default function NewTicket() {
   const [teams, setTeams] = useState<TeamRecord[]>([])
   const [categories, setCategories] = useState<TicketCategoryRecord[]>([])
   const [slaPolicies, setSlaPolicies] = useState<SlaPolicyRecord[]>([])
-  const [attachments, setAttachments] = useState<File[]>([])
-  const [pastedImages, setPastedImages] = useState<string[]>([])
+  const [users, setUsers] = useState<UserRecord[]>([])
+  const [attachments, setAttachments] = useState<AttachmentItem[]>([])
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   // Load select options
   useEffect(() => {
     const loadLookups = async () => {
       try {
-        const [tList, cList, sList] = await Promise.all([
+        const [tList, cList, sList, uList] = await Promise.all([
           ticketsService.getTeams(),
           ticketsService.getCategories(),
           ticketsService.getSlaPolicies(),
+          ticketsService.getUsers().catch(() => [] as UserRecord[]),
         ])
         setTeams(tList)
         setCategories(cList)
         setSlaPolicies(sList)
+        setUsers(uList)
       } catch (err) {
         console.error('Erro ao carregar listas de suporte', err)
       }
@@ -122,15 +117,35 @@ export default function NewTicket() {
       urgency: 'high',
       scheduled_date: '',
       estimated_hours: 2,
+      assigned_to: '',
+      phone: '',
+      customer: '',
+      product: '',
+      tags: '',
+      additional_info: '',
+      expected_start_date: '',
+      expected_end_date: '',
+      observers: [],
+      additional_assignees: [],
     },
   })
 
   // Watch selected category to sync team and SLA defaults
   const watchedCategoryId = form.watch('category_id')
   const watchedPriority = form.watch('priority')
+  const watchedTeamId = form.watch('team_id')
 
   const selectedCategory = categories.find((c) => c.id === watchedCategoryId)
+  const selectedTeam = teams.find((t) => t.id === watchedTeamId)
   const selectedSlaPolicy = slaPolicies.find((s) => s.priority === watchedPriority)
+
+  // Campos obrigatórios: parametrização da categoria somada à da equipe
+  const requiredKeys = Array.from(
+    new Set([
+      ...parseRequiredFields(selectedCategory?.required_fields),
+      ...parseRequiredFields(selectedTeam?.required_fields),
+    ]),
+  )
 
   useEffect(() => {
     if (selectedCategory && selectedCategory.team_id) {
@@ -141,22 +156,15 @@ export default function NewTicket() {
     }
   }, [watchedCategoryId, selectedCategory])
 
-  // Handle image pasting into description box
+  // Colagem de imagem na descrição: a imagem vira anexo do chamado
   const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const items = e.clipboardData.items
     for (let i = 0; i < items.length; i++) {
       if (items[i].type.indexOf('image') !== -1) {
         const file = items[i].getAsFile()
         if (file) {
-          setAttachments((prev) => [...prev, file])
-          const reader = new FileReader()
-          reader.onload = (uploadEvent) => {
-            if (uploadEvent.target?.result) {
-              setPastedImages((prev) => [...prev, uploadEvent.target!.result as string])
-            }
-          }
-          reader.readAsDataURL(file)
-          toast.success('Imagem colada com sucesso do clipboard!')
+          setAttachments((prev) => [...prev, createAttachmentItem(file)])
+          toast.success('Imagem colada e adicionada aos anexos!')
         }
       }
     }
@@ -165,15 +173,42 @@ export default function NewTicket() {
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files) {
       const newFiles = Array.from(e.target.files)
-      setAttachments((prev) => [...prev, ...newFiles])
+      const tooBig = newFiles.filter((f) => f.size > MAX_ATTACHMENT_BYTES)
+      if (tooBig.length > 0) {
+        toast.error(
+          `Arquivo acima de 200MB não foi anexado: ${tooBig.map((f) => f.name).join(', ')}`,
+        )
+      }
+      const accepted = newFiles.filter((f) => f.size <= MAX_ATTACHMENT_BYTES)
+      setAttachments((prev) => [...prev, ...accepted.map(createAttachmentItem)])
+      e.target.value = ''
     }
   }
 
-  const removeAttachment = (index: number) => {
-    setAttachments((prev) => prev.filter((_, i) => i !== index))
+  const removeAttachment = (id: string) => {
+    const target = attachments.find((a) => a.id === id)
+    if (target) revokeAttachmentItem(target)
+    setAttachments((prev) => prev.filter((a) => a.id !== id))
   }
 
   const onSubmit = async (values: NewTicketFormValues) => {
+    // Validação dos campos marcados como obrigatórios na parametrização
+    const missing = requiredKeys.filter((key) =>
+      isEmptyFieldValue(values[key as keyof NewTicketFormValues]),
+    )
+    if (missing.length > 0) {
+      missing.forEach((key) =>
+        form.setError(key as keyof NewTicketFormValues, {
+          type: 'required',
+          message: 'Campo obrigatório para esta categoria ou equipe',
+        }),
+      )
+      toast.error(
+        `Preencha os campos obrigatórios: ${missing.map((k) => REQUIRABLE_FIELD_LABELS[k] ?? k).join(', ')}`,
+      )
+      return
+    }
+
     setIsSubmitting(true)
     try {
       // Calculate SLA due dates based on policy
@@ -213,12 +248,22 @@ export default function NewTicket() {
         estimated_hours: values.estimated_hours || 0,
         spent_hours: 0,
         scheduled_date: values.scheduled_date || undefined,
+        assigned_to: values.assigned_to || undefined,
+        phone: values.phone || undefined,
+        customer: values.customer || undefined,
+        product: values.product || undefined,
+        tags: parseTags(values.tags),
+        additional_info: values.additional_info || undefined,
+        expected_start_date: values.expected_start_date || undefined,
+        expected_end_date: values.expected_end_date || undefined,
+        observers: values.observers ?? [],
+        additional_assignees: values.additional_assignees ?? [],
       })
 
       // Upload any attachments attached
-      for (const file of attachments) {
+      for (const item of attachments) {
         try {
-          await ticketsService.uploadAttachment(created.id, file)
+          await ticketsService.uploadAttachment(created.id, item.file)
         } catch (attErr) {
           console.error('Falha ao subir anexo:', attErr)
         }
@@ -565,7 +610,7 @@ export default function NewTicket() {
               </CardTitle>
               <CardDescription className="text-xs">
                 Você pode colar prints com <strong>Ctrl+V</strong> diretamente na caixa de texto ou
-                anexar documentos
+                anexar imagens, vídeos, PDFs e planilhas
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
@@ -605,97 +650,78 @@ export default function NewTicket() {
                 )}
               />
 
-              {/* Paste image preview thumbnails */}
-              {pastedImages.length > 0 && (
-                <div className="space-y-1.5">
-                  <span className="text-xs font-semibold text-muted-foreground flex items-center gap-1">
-                    <ImageIcon className="h-3.5 w-3.5 text-indigo-600" />
-                    Imagens Coladas ({pastedImages.length})
-                  </span>
-                  <div className="flex flex-wrap gap-2">
-                    {pastedImages.map((src, idx) => (
-                      <div
-                        key={idx}
-                        className="relative border rounded-lg overflow-hidden group w-24 h-24 bg-slate-100 dark:bg-slate-900"
-                      >
-                        <img
-                          src={src}
-                          alt="Print colado do problema"
-                          className="w-full h-full object-cover"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setPastedImages((prev) => prev.filter((_, i) => i !== idx))
-                            setAttachments((prev) => prev.filter((_, i) => i !== idx))
-                          }}
-                          className="absolute top-1 right-1 bg-rose-600 text-white rounded-full p-0.5 opacity-0 group-hover:opacity-100 transition"
-                          aria-label="Remover print colado"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
               {/* File Upload Zone */}
               <div className="border-2 border-dashed rounded-lg p-4 text-center hover:border-indigo-400 transition bg-slate-50/50 dark:bg-slate-900/50">
-                <label className="cursor-pointer flex flex-col items-center space-y-1">
-                  <Upload className="h-6 w-6 text-muted-foreground" />
+                <label className="cursor-pointer flex flex-col items-center space-y-1 rounded-md focus-within:ring-2 focus-within:ring-indigo-500">
+                  <Upload className="h-6 w-6 text-muted-foreground" aria-hidden="true" />
                   <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                     Clique para selecionar arquivos ou arraste aqui
                   </span>
                   <span className="text-[11px] text-muted-foreground">
-                    PDFs, prints, fotos de peças, planilhas ou logs (até 15MB)
+                    Imagens, vídeos, PDFs, planilhas e documentos (até 200MB cada)
                   </span>
                   <input
                     type="file"
                     multiple
                     className="sr-only"
                     onChange={handleFileUpload}
-                    accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt"
+                    accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.ppt,.pptx,.txt,.zip"
                   />
                 </label>
               </div>
 
-              {/* Uploaded files listing */}
+              {/* Lista de anexos (imagens coladas e arquivos selecionados) */}
               {attachments.length > 0 && (
                 <div className="space-y-1">
                   <span className="text-xs font-medium">
                     Arquivos Anexados ({attachments.length}):
                   </span>
-                  <div className="space-y-1">
-                    {attachments.map((file, idx) => (
-                      <div
-                        key={idx}
+                  <ul className="space-y-1">
+                    {attachments.map((item) => (
+                      <li
+                        key={item.id}
                         className="flex items-center justify-between p-2 rounded bg-slate-100 dark:bg-slate-800 text-xs"
                       >
-                        <div className="flex items-center gap-2 truncate">
-                          <FileText className="h-4 w-4 text-indigo-500 shrink-0" />
-                          <span className="truncate">{file.name}</span>
-                          <span className="text-muted-foreground text-[10px]">
-                            ({(file.size / 1024).toFixed(0)} KB)
+                        <div className="flex items-center gap-2 min-w-0">
+                          {item.previewUrl ? (
+                            <img
+                              src={item.previewUrl}
+                              alt=""
+                              width={40}
+                              height={40}
+                              className="h-10 w-10 rounded object-cover shrink-0"
+                            />
+                          ) : (
+                            <FileText
+                              className="h-4 w-4 text-indigo-500 shrink-0"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span className="truncate">{item.file.name}</span>
+                          <span className="text-muted-foreground text-[10px] shrink-0">
+                            ({(item.file.size / 1024).toFixed(0)} KB)
                           </span>
                         </div>
                         <Button
                           type="button"
                           variant="ghost"
                           size="icon"
-                          onClick={() => removeAttachment(idx)}
+                          onClick={() => removeAttachment(item.id)}
                           className="h-6 w-6 text-slate-400 hover:text-rose-500"
-                          aria-label={`Remover anexo ${file.name}`}
+                          aria-label={`Remover anexo ${item.file.name}`}
                         >
                           <X className="h-3 w-3" />
                         </Button>
-                      </div>
+                      </li>
                     ))}
-                  </div>
+                  </ul>
                 </div>
               )}
             </CardContent>
           </Card>
+
+          {/* Section 5: Campos complementares e de gestão */}
+          <TicketExtraFields form={form} users={users} requiredKeys={requiredKeys} />
 
           {/* Submit Action Bar */}
           <div className="flex items-center justify-end gap-3 pt-4 border-t">

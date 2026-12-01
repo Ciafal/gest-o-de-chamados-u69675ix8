@@ -33,6 +33,7 @@ export interface TeamRecord {
   active?: boolean
   working_hours?: string
   auto_assign_rule?: 'round_robin' | 'least_busy' | 'manual'
+  required_fields?: string[] | string
   created: string
   updated: string
   expand?: {
@@ -51,6 +52,7 @@ export interface TicketCategoryRecord {
   sla_first_response_hours?: number
   sla_resolution_hours?: number
   checklist_template?: string[] | string
+  required_fields?: string[] | string
   active?: boolean
   created: string
   updated: string
@@ -110,6 +112,20 @@ export interface TicketRecord {
   rating_comment?: string
   reopened_count?: number
   impediment_reason?: string
+  phone?: string
+  customer?: string
+  product?: string
+  tags?: string[] | string
+  additional_info?: string
+  expected_start_date?: string
+  expected_end_date?: string
+  actual_start_date?: string
+  actual_end_date?: string
+  completion_percent?: number
+  observers?: string[]
+  additional_assignees?: string[]
+  parent_ticket_id?: string
+  related_ticket_ids?: string[]
   created: string
   updated: string
   expand?: {
