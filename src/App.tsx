@@ -10,6 +10,7 @@ import Layout from './components/Layout'
 import NewTicket from './pages/NewTicket'
 import TicketsBoard from './pages/TicketsBoard'
 import TicketDetail from './pages/TicketDetail'
+import SettingsAndTeams from './pages/SettingsAndTeams'
 
 // ONLY IMPORT AND RENDER WORKING PAGES, NEVER ADD PLACEHOLDER COMPONENTS OR PAGES IN THIS FILE
 // AVOID REMOVING ANY CONTEXT PROVIDERS FROM THIS FILE (e.g. TooltipProvider, Toaster, Sonner)
@@ -26,6 +27,7 @@ const App = () => (
             <Route path="/abrir-chamado" element={<NewTicket />} />
             <Route path="/chamados" element={<TicketsBoard />} />
             <Route path="/chamados/:id" element={<TicketDetail />} />
+            <Route path="/parametrizacoes" element={<SettingsAndTeams />} />
             {/* ADD ALL CUSTOM ROUTES MUST BE ADDED HERE */}
           </Route>
           <Route path="*" element={<NotFound />} />

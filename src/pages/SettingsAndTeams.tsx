@@ -13,6 +13,9 @@ import {
   Trash2,
   Edit2,
   Building,
+  ListChecks,
+  Pencil,
+  Tag,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -42,6 +45,11 @@ import pb from '@/lib/pocketbase/client'
 import { ticketsService } from '@/services/ticketsService'
 import type { TeamRecord, TicketCategoryRecord, SlaPolicyRecord, UserRecord } from '@/types/tickets'
 import { PRIORITY_LABELS } from '@/types/tickets'
+import { parseRequiredFields, REQUIRABLE_FIELD_LABELS } from '@/components/tickets/ticketFormModel'
+import {
+  CategoryRequiredFieldsDialog,
+  FIELD_KEYS,
+} from '@/components/settings/CategoryRequiredFieldsDialog'
 
 export default function SettingsAndTeams() {
   const [activeTab, setActiveTab] = useState<'teams' | 'categories' | 'sla' | 'notifications'>(
@@ -61,13 +69,25 @@ export default function SettingsAndTeams() {
   const [teamHours, setTeamHours] = useState('08:00 às 18:00')
   const [teamRule, setTeamRule] = useState<'round_robin' | 'least_busy' | 'manual'>('least_busy')
 
-  // Category Modal
+  // Category Modal (criar e editar)
   const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false)
+  const [editingCategory, setEditingCategory] = useState<TicketCategoryRecord | null>(null)
   const [catName, setCatName] = useState('')
   const [catTeamId, setCatTeamId] = useState('')
   const [catDesc, setCatDesc] = useState('')
+  const [catSubcategories, setCatSubcategories] = useState('')
+  const [catPriority, setCatPriority] = useState<'low' | 'medium' | 'high' | 'urgent' | 'critical'>(
+    'medium',
+  )
   const [catRespHours, setCatRespHours] = useState('4')
   const [catResHours, setCatResHours] = useState('24')
+  const [catRequiredFields, setCatRequiredFields] = useState<string[]>([])
+  const [isSavingCategory, setIsSavingCategory] = useState(false)
+
+  // Dialog de campos obrigatórios da categoria
+  const [reqCategory, setReqCategory] = useState<TicketCategoryRecord | null>(null)
+  const [isReqDialogOpen, setIsReqDialogOpen] = useState(false)
+  const [isSavingReq, setIsSavingReq] = useState(false)
 
   // SLA Modal
   const [isSlaModalOpen, setIsSlaModalOpen] = useState(false)
@@ -129,7 +149,23 @@ export default function SettingsAndTeams() {
     }
   }
 
-  // Create Category
+  // Abrir modal de categoria (criar ou editar)
+  const openCategoryModal = (cat?: TicketCategoryRecord) => {
+    setEditingCategory(cat ?? null)
+    setCatName(cat?.name ?? '')
+    setCatTeamId(cat?.team_id ?? '')
+    setCatDesc(cat?.description ?? '')
+    setCatSubcategories(
+      cat?.subcategories && Array.isArray(cat.subcategories) ? cat.subcategories.join(', ') : '',
+    )
+    setCatPriority(cat?.default_priority ?? 'medium')
+    setCatRespHours(String(cat?.sla_first_response_hours ?? 4))
+    setCatResHours(String(cat?.sla_resolution_hours ?? 24))
+    setCatRequiredFields(parseRequiredFields(cat?.required_fields))
+    setIsCategoryModalOpen(true)
+  }
+
+  // Create / Edit Category
   const handleSaveCategory = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!catName.trim()) {
@@ -137,22 +173,74 @@ export default function SettingsAndTeams() {
       return
     }
 
+    const subcategories = catSubcategories
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+
+    const payload = {
+      name: catName,
+      description: catDesc,
+      team_id: catTeamId || undefined,
+      subcategories,
+      default_priority: catPriority,
+      sla_first_response_hours: parseInt(catRespHours, 10) || 4,
+      sla_resolution_hours: parseInt(catResHours, 10) || 24,
+      required_fields: catRequiredFields,
+      active: editingCategory?.active ?? true,
+    }
+
+    setIsSavingCategory(true)
     try {
-      await pb.collection('ticket_categories').create({
-        name: catName,
-        description: catDesc,
-        team_id: catTeamId || undefined,
-        sla_first_response_hours: parseInt(catRespHours, 10) || 4,
-        sla_resolution_hours: parseInt(catResHours, 10) || 24,
-        active: true,
-      })
-      toast.success('Categoria cadastrada com sucesso!')
+      if (editingCategory) {
+        await pb.collection('ticket_categories').update(editingCategory.id, payload)
+        toast.success('Categoria atualizada com sucesso!')
+      } else {
+        await pb.collection('ticket_categories').create(payload)
+        toast.success('Categoria cadastrada com sucesso!')
+      }
       setIsCategoryModalOpen(false)
-      setCatName('')
-      setCatDesc('')
+      setEditingCategory(null)
       loadAll()
     } catch {
-      toast.error('Erro ao cadastrar categoria')
+      toast.error('Erro ao salvar categoria')
+    } finally {
+      setIsSavingCategory(false)
+    }
+  }
+
+  // Salvar campos obrigatórios de uma categoria existente (via cartão ou modal)
+  const handleSaveRequiredFields = async (category: TicketCategoryRecord, keys: string[]) => {
+    if (!category?.id) return
+    setIsSavingReq(true)
+    try {
+      await pb.collection('ticket_categories').update(category.id, { required_fields: keys })
+      toast.success(`Campos obrigatórios de "${category.name}" salvos!`)
+      setCategories((prev) =>
+        prev.map((c) => (c.id === category.id ? { ...c, required_fields: keys } : c)),
+      )
+    } catch {
+      toast.error('Erro ao salvar campos obrigatórios')
+      throw new Error('save failed')
+    } finally {
+      setIsSavingReq(false)
+    }
+  }
+
+  // Desativar categoria
+  const handleDeactivateCategory = async (cat: TicketCategoryRecord) => {
+    if (
+      !window.confirm(
+        `Desativar a categoria "${cat.name}"? Ela deixará de aparecer na abertura de chamados.`,
+      )
+    )
+      return
+    try {
+      await pb.collection('ticket_categories').update(cat.id, { active: false })
+      toast.success(`Categoria "${cat.name}" desativada.`)
+      setCategories((prev) => prev.filter((c) => c.id !== cat.id))
+    } catch {
+      toast.error('Erro ao desativar categoria')
     }
   }
 
@@ -287,7 +375,7 @@ export default function SettingsAndTeams() {
               </p>
             </div>
             <Button
-              onClick={() => setIsCategoryModalOpen(true)}
+              onClick={() => openCategoryModal()}
               className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs flex items-center gap-1.5"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -296,28 +384,105 @@ export default function SettingsAndTeams() {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {categories.map((cat) => (
-              <Card key={cat.id}>
-                <CardHeader className="p-4 pb-2">
-                  <CardTitle className="text-base font-semibold">{cat.name}</CardTitle>
-                  <CardDescription className="text-xs">{cat.description}</CardDescription>
-                </CardHeader>
-                <CardContent className="p-4 pt-2 text-xs space-y-2">
-                  <div className="flex justify-between text-muted-foreground">
-                    <span>Prazo Resolução Padrão:</span>
-                    <span className="font-bold text-slate-800 dark:text-slate-200">
-                      {cat.sla_resolution_hours || 24} horas
-                    </span>
+            {categories.map((cat) => {
+              const catReq = parseRequiredFields(cat.required_fields)
+              return (
+                <Card key={cat.id} className="flex flex-col">
+                  <CardHeader className="p-4 pb-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <CardTitle className="text-base font-semibold">{cat.name}</CardTitle>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8"
+                          aria-label={`Editar categoria ${cat.name}`}
+                          onClick={() => openCategoryModal(cat)}
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8 text-rose-600 hover:text-rose-700"
+                          aria-label={`Desativar categoria ${cat.name}`}
+                          onClick={() => handleDeactivateCategory(cat)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
+                    </div>
+                    <CardDescription className="text-xs">{cat.description}</CardDescription>
+                  </CardHeader>
+                  <CardContent className="p-4 pt-2 text-xs space-y-2 flex-1">
+                    <div className="flex justify-between text-muted-foreground">
+                      <span>Prazo Resolução Padrão:</span>
+                      <span className="font-bold text-slate-800 dark:text-slate-200">
+                        {cat.sla_resolution_hours || 24} horas
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-muted-foreground">
+                      <span>Primeira Resposta:</span>
+                      <span className="font-bold text-slate-800 dark:text-slate-200">
+                        {cat.sla_first_response_hours || 4} horas
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-muted-foreground">
+                      <span>Prioridade padrão:</span>
+                      <Badge variant="outline" className="text-[10px]">
+                        {PRIORITY_LABELS[cat.default_priority || 'medium'].label}
+                      </Badge>
+                    </div>
+                    {Array.isArray(cat.subcategories) && cat.subcategories.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1 pt-1">
+                        <Tag className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
+                        {cat.subcategories.map((s) => (
+                          <Badge key={s} variant="secondary" className="text-[10px] font-normal">
+                            {s}
+                          </Badge>
+                        ))}
+                      </div>
+                    )}
+                  </CardContent>
+                  <div className="p-4 pt-3 border-t mt-auto space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="flex items-center gap-1.5 text-muted-foreground">
+                        <ListChecks className="h-3.5 w-3.5" aria-hidden="true" />
+                        Campos obrigatórios:
+                      </span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 text-[11px]"
+                        onClick={() => {
+                          setReqCategory(cat)
+                          setIsReqDialogOpen(true)
+                        }}
+                      >
+                        <Pencil className="h-3 w-3 mr-1" aria-hidden="true" />
+                        Configurar
+                      </Button>
+                    </div>
+                    {catReq.length === 0 ? (
+                      <p className="text-[11px] text-muted-foreground italic">
+                        Nenhum campo marcado como obrigatório nesta categoria.
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap gap-1">
+                        {catReq.map((key) => (
+                          <Badge key={key} variant="secondary" className="text-[10px] font-normal">
+                            {REQUIRABLE_FIELD_LABELS[key] || key}
+                          </Badge>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                  <div className="flex justify-between text-muted-foreground">
-                    <span>Primeira Resposta:</span>
-                    <span className="font-bold text-slate-800 dark:text-slate-200">
-                      {cat.sla_first_response_hours || 4} horas
-                    </span>
-                  </div>
-                </CardContent>
-              </Card>
-            ))}
+                </Card>
+              )
+            })}
           </div>
         </TabsContent>
 
@@ -507,20 +672,27 @@ export default function SettingsAndTeams() {
         </DialogContent>
       </Dialog>
 
-      {/* New Category Modal */}
+      {/* Category Modal (criar / editar) */}
       <Dialog open={isCategoryModalOpen} onOpenChange={setIsCategoryModalOpen}>
         <DialogContent className="sm:max-w-md">
           <form onSubmit={handleSaveCategory}>
             <DialogHeader>
-              <DialogTitle>Nova Categoria de Chamado</DialogTitle>
+              <DialogTitle>
+                {editingCategory ? 'Editar Categoria de Chamado' : 'Nova Categoria de Chamado'}
+              </DialogTitle>
               <DialogDescription>
-                Adicione uma nova categoria de problema ou solicitação
+                {editingCategory
+                  ? 'Altere os dados da categoria selecionada'
+                  : 'Adicione uma nova categoria de problema ou solicitação'}
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-3 py-3 text-xs">
               <div>
-                <label className="font-semibold block mb-1">Nome da Categoria</label>
+                <label htmlFor="cat-name" className="font-semibold block mb-1">
+                  Nome da Categoria
+                </label>
                 <Input
+                  id="cat-name"
                   placeholder="Ex: Segurança e Acessos Físicos"
                   value={catName}
                   onChange={(e) => setCatName(e.target.value)}
@@ -542,25 +714,124 @@ export default function SettingsAndTeams() {
                 </Select>
               </div>
               <div>
-                <label className="font-semibold block mb-1">Prazo de Resolução (Horas)</label>
+                <label htmlFor="cat-subcategories" className="font-semibold block mb-1">
+                  Subcategorias (separadas por vírgula)
+                </label>
                 <Input
-                  type="number"
-                  value={catResHours}
-                  onChange={(e) => setCatResHours(e.target.value)}
+                  id="cat-subcategories"
+                  placeholder="Ex: Emissão de NF-e, Cadastro de Produtos"
+                  value={catSubcategories}
+                  onChange={(e) => setCatSubcategories(e.target.value)}
                 />
+              </div>
+              <div>
+                <label className="font-semibold block mb-1">Prioridade Padrão</label>
+                <Select value={catPriority} onValueChange={(v: any) => setCatPriority(v)}>
+                  <SelectTrigger className="text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="low">Baixa</SelectItem>
+                    <SelectItem value="medium">Média</SelectItem>
+                    <SelectItem value="high">Alta</SelectItem>
+                    <SelectItem value="urgent">Urgente</SelectItem>
+                    <SelectItem value="critical">Crítica</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="cat-resp-hours" className="font-semibold block mb-1">
+                    1ª Resposta (Horas)
+                  </label>
+                  <Input
+                    id="cat-resp-hours"
+                    type="number"
+                    value={catRespHours}
+                    onChange={(e) => setCatRespHours(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="cat-res-hours" className="font-semibold block mb-1">
+                    Resolução (Horas)
+                  </label>
+                  <Input
+                    id="cat-res-hours"
+                    type="number"
+                    value={catResHours}
+                    onChange={(e) => setCatResHours(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="font-semibold block mb-1">Campos Obrigatórios</label>
+                <div className="flex flex-wrap gap-1.5 min-h-[26px]">
+                  {catRequiredFields.length === 0 ? (
+                    <span className="text-[11px] text-muted-foreground italic">
+                      Nenhum campo obrigatório configurado.
+                    </span>
+                  ) : (
+                    catRequiredFields.map((key) => (
+                      <Badge key={key} variant="secondary" className="text-[10px] font-normal">
+                        {REQUIRABLE_FIELD_LABELS[key] || key}
+                      </Badge>
+                    ))
+                  )}
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="mt-2 h-7 text-[11px]"
+                  onClick={() => {
+                    setReqCategory(editingCategory ?? ({ name: catName } as TicketCategoryRecord))
+                    setIsReqDialogOpen(true)
+                  }}
+                >
+                  <ListChecks className="h-3 w-3 mr-1" aria-hidden="true" />
+                  {editingCategory
+                    ? 'Editar campos obrigatórios'
+                    : 'Configurar campos obrigatórios'}
+                </Button>
               </div>
             </div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setIsCategoryModalOpen(false)}>
                 Cancelar
               </Button>
-              <Button type="submit" className="bg-indigo-600 text-white">
-                Salvar Categoria
+              <Button
+                type="submit"
+                className="bg-indigo-600 text-white"
+                disabled={isSavingCategory}
+              >
+                {isSavingCategory ? 'Salvando…' : 'Salvar Categoria'}
               </Button>
             </DialogFooter>
           </form>
         </DialogContent>
       </Dialog>
+
+      {/* Required fields dialog (via card ou via modal da categoria) */}
+      <CategoryRequiredFieldsDialog
+        key={JSON.stringify(
+          reqCategory ? parseRequiredFields(reqCategory.required_fields) : catRequiredFields,
+        )}
+        open={isReqDialogOpen}
+        onOpenChange={setIsReqDialogOpen}
+        categoryName={reqCategory?.name ?? ''}
+        initial={reqCategory ? parseRequiredFields(reqCategory.required_fields) : catRequiredFields}
+        isSaving={isSavingReq}
+        onSave={async (keys) => {
+          if (reqCategory?.id) {
+            await handleSaveRequiredFields(reqCategory, keys)
+            // sincroniza o estado do modal de categoria (caso esteja aberto)
+            setCatRequiredFields(keys)
+          } else {
+            // categoria ainda não salva: guarda localmente e grava junto ao salvar
+            setCatRequiredFields(keys)
+          }
+        }}
+      />
 
       {/* New SLA Modal */}
       <Dialog open={isSlaModalOpen} onOpenChange={setIsSlaModalOpen}>
