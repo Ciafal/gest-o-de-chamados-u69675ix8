@@ -46,10 +46,7 @@ import { ticketsService } from '@/services/ticketsService'
 import type { TeamRecord, TicketCategoryRecord, SlaPolicyRecord, UserRecord } from '@/types/tickets'
 import { PRIORITY_LABELS } from '@/types/tickets'
 import { parseRequiredFields, REQUIRABLE_FIELD_LABELS } from '@/components/tickets/ticketFormModel'
-import {
-  CategoryRequiredFieldsDialog,
-  FIELD_KEYS,
-} from '@/components/settings/CategoryRequiredFieldsDialog'
+import { RequiredFieldsDialog } from '@/components/settings/RequiredFieldsDialog'
 
 export default function SettingsAndTeams() {
   const [activeTab, setActiveTab] = useState<'teams' | 'categories' | 'sla' | 'notifications'>(
@@ -88,6 +85,11 @@ export default function SettingsAndTeams() {
   const [reqCategory, setReqCategory] = useState<TicketCategoryRecord | null>(null)
   const [isReqDialogOpen, setIsReqDialogOpen] = useState(false)
   const [isSavingReq, setIsSavingReq] = useState(false)
+
+  // Dialog de campos obrigatórios da equipe
+  const [reqTeam, setReqTeam] = useState<TeamRecord | null>(null)
+  const [isTeamReqDialogOpen, setIsTeamReqDialogOpen] = useState(false)
+  const [isSavingTeamReq, setIsSavingTeamReq] = useState(false)
 
   // SLA Modal
   const [isSlaModalOpen, setIsSlaModalOpen] = useState(false)
@@ -227,6 +229,22 @@ export default function SettingsAndTeams() {
     }
   }
 
+  // Salvar campos obrigatórios de uma equipe existente
+  const handleSaveTeamRequiredFields = async (team: TeamRecord, keys: string[]) => {
+    if (!team?.id) return
+    setIsSavingTeamReq(true)
+    try {
+      await pb.collection('teams').update(team.id, { required_fields: keys })
+      toast.success(`Campos obrigatórios de "${team.name}" salvos!`)
+      setTeams((prev) => prev.map((t) => (t.id === team.id ? { ...t, required_fields: keys } : t)))
+    } catch {
+      toast.error('Erro ao salvar campos obrigatórios')
+      throw new Error('save failed')
+    } finally {
+      setIsSavingTeamReq(false)
+    }
+  }
+
   // Desativar categoria
   const handleDeactivateCategory = async (cat: TicketCategoryRecord) => {
     if (
@@ -327,41 +345,79 @@ export default function SettingsAndTeams() {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {teams.map((team) => (
-              <Card key={team.id} className="hover:shadow-md transition">
-                <CardHeader className="p-4 pb-2">
-                  <div className="flex items-center justify-between">
-                    <Badge variant="outline" className="font-mono text-xs">
-                      {team.code || 'EQUIPE'}
-                    </Badge>
-                    <Badge
-                      variant="secondary"
-                      className="text-[10px] bg-emerald-50 text-emerald-700"
-                    >
-                      Ativa
-                    </Badge>
+            {teams.map((team) => {
+              const teamReq = parseRequiredFields(team.required_fields)
+              return (
+                <Card key={team.id} className="hover:shadow-md transition flex flex-col">
+                  <CardHeader className="p-4 pb-2">
+                    <div className="flex items-center justify-between">
+                      <Badge variant="outline" className="font-mono text-xs">
+                        {team.code || 'EQUIPE'}
+                      </Badge>
+                      <Badge
+                        variant="secondary"
+                        className="text-[10px] bg-emerald-50 text-emerald-700"
+                      >
+                        Ativa
+                      </Badge>
+                    </div>
+                    <CardTitle className="text-base font-semibold mt-1">{team.name}</CardTitle>
+                    <CardDescription className="text-xs line-clamp-2">
+                      {team.description || 'Equipe interna de suporte Ciafal'}
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="p-4 pt-2 text-xs space-y-2 border-t mt-2 text-muted-foreground">
+                    <div className="flex justify-between">
+                      <span>Horário de Atendimento:</span>
+                      <span className="font-medium text-slate-800 dark:text-slate-200">
+                        {team.working_hours || '08:00 às 18:00'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Distribuição:</span>
+                      <Badge variant="outline" className="text-[10px] capitalize">
+                        {team.auto_assign_rule || 'manual'}
+                      </Badge>
+                    </div>
+                  </CardContent>
+                  <div className="p-4 pt-3 border-t mt-auto space-y-2 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="flex items-center gap-1.5 text-muted-foreground">
+                        <ListChecks className="h-3.5 w-3.5" aria-hidden="true" />
+                        Campos obrigatórios:
+                      </span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 text-[11px]"
+                        aria-label={`Configurar campos obrigatórios da equipe ${team.name}`}
+                        onClick={() => {
+                          setReqTeam(team)
+                          setIsTeamReqDialogOpen(true)
+                        }}
+                      >
+                        <Pencil className="h-3 w-3 mr-1" aria-hidden="true" />
+                        Configurar
+                      </Button>
+                    </div>
+                    {teamReq.length === 0 ? (
+                      <p className="text-[11px] text-muted-foreground italic">
+                        Nenhum campo marcado como obrigatório nesta equipe.
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap gap-1">
+                        {teamReq.map((key) => (
+                          <Badge key={key} variant="secondary" className="text-[10px] font-normal">
+                            {REQUIRABLE_FIELD_LABELS[key] || key}
+                          </Badge>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                  <CardTitle className="text-base font-semibold mt-1">{team.name}</CardTitle>
-                  <CardDescription className="text-xs line-clamp-2">
-                    {team.description || 'Equipe interna de suporte Ciafal'}
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="p-4 pt-2 text-xs space-y-2 border-t mt-2 text-muted-foreground">
-                  <div className="flex justify-between">
-                    <span>Horário de Atendimento:</span>
-                    <span className="font-medium text-slate-800 dark:text-slate-200">
-                      {team.working_hours || '08:00 às 18:00'}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Distribuição:</span>
-                    <Badge variant="outline" className="text-[10px] capitalize">
-                      {team.auto_assign_rule || 'manual'}
-                    </Badge>
-                  </div>
-                </CardContent>
-              </Card>
-            ))}
+                </Card>
+              )
+            })}
           </div>
         </TabsContent>
 
@@ -812,13 +868,14 @@ export default function SettingsAndTeams() {
       </Dialog>
 
       {/* Required fields dialog (via card ou via modal da categoria) */}
-      <CategoryRequiredFieldsDialog
+      <RequiredFieldsDialog
         key={JSON.stringify(
           reqCategory ? parseRequiredFields(reqCategory.required_fields) : catRequiredFields,
         )}
         open={isReqDialogOpen}
         onOpenChange={setIsReqDialogOpen}
-        categoryName={reqCategory?.name ?? ''}
+        entityKind="categoria"
+        entityName={reqCategory?.name ?? ''}
         initial={reqCategory ? parseRequiredFields(reqCategory.required_fields) : catRequiredFields}
         isSaving={isSavingReq}
         onSave={async (keys) => {
@@ -829,6 +886,22 @@ export default function SettingsAndTeams() {
           } else {
             // categoria ainda não salva: guarda localmente e grava junto ao salvar
             setCatRequiredFields(keys)
+          }
+        }}
+      />
+
+      {/* Required fields dialog da equipe */}
+      <RequiredFieldsDialog
+        key={`team-${JSON.stringify(reqTeam ? parseRequiredFields(reqTeam.required_fields) : [])}`}
+        open={isTeamReqDialogOpen}
+        onOpenChange={setIsTeamReqDialogOpen}
+        entityKind="equipe"
+        entityName={reqTeam?.name ?? ''}
+        initial={reqTeam ? parseRequiredFields(reqTeam.required_fields) : []}
+        isSaving={isSavingTeamReq}
+        onSave={async (keys) => {
+          if (reqTeam?.id) {
+            await handleSaveTeamRequiredFields(reqTeam, keys)
           }
         }}
       />

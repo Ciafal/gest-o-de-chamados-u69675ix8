@@ -15,10 +15,12 @@ import {
 } from '@/components/ui/dialog'
 import { REQUIRABLE_FIELD_LABELS } from '@/components/tickets/ticketFormModel'
 
-interface CategoryRequiredFieldsDialogProps {
+interface RequiredFieldsDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  categoryName: string
+  /** Tipo de parametrização configurada: "categoria" | "equipe" */
+  entityKind: 'categoria' | 'equipe'
+  entityName: string
   initial: string[]
   isSaving: boolean
   onSave: (keys: string[]) => Promise<void>
@@ -26,14 +28,16 @@ interface CategoryRequiredFieldsDialogProps {
 
 export const FIELD_KEYS = Object.keys(REQUIRABLE_FIELD_LABELS)
 
-export function CategoryRequiredFieldsDialog({
+/** Dialog genérico de campos obrigatórios, usado por categoria e por equipe */
+export function RequiredFieldsDialog({
   open,
   onOpenChange,
-  categoryName,
+  entityKind,
+  entityName,
   initial,
   isSaving,
   onSave,
-}: CategoryRequiredFieldsDialogProps) {
+}: RequiredFieldsDialogProps) {
   const [selected, setSelected] = useState<string[]>(initial)
   const [error, setError] = useState('')
 
@@ -50,9 +54,9 @@ export function CategoryRequiredFieldsDialog({
         <DialogHeader>
           <DialogTitle>Campos Obrigatórios</DialogTitle>
           <DialogDescription>
-            Marque quais campos do formulário de abertura são obrigatórios para a categoria{' '}
-            <strong>{categoryName || '—'}</strong>. Os campos marcados serão exigidos (com aviso) ao
-            abrir um chamado desta categoria.
+            Marque quais campos do formulário de abertura são obrigatórios para a {entityKind}{' '}
+            <strong>{entityName || '—'}</strong>. Os campos marcados serão exigidos (com aviso) ao
+            abrir um chamado desta {entityKind}.
           </DialogDescription>
         </DialogHeader>
 
