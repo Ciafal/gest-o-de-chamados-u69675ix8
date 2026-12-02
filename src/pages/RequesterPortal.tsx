@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   FileText,
@@ -38,6 +38,7 @@ export default function RequesterPortal() {
 
   const [myTickets, setMyTickets] = useState<TicketRecord[]>([])
   const [isLoading, setIsLoading] = useState(true)
+  const [hasError, setHasError] = useState(false)
 
   // Feedback evaluation dialog state
   const [evaluatingTicket, setEvaluatingTicket] = useState<TicketRecord | null>(null)
@@ -48,7 +49,7 @@ export default function RequesterPortal() {
   const [reopeningTicket, setReopeningTicket] = useState<TicketRecord | null>(null)
   const [reopenReason, setReopenReason] = useState('')
 
-  const loadMyTickets = async () => {
+  const loadMyTickets = useCallback(async () => {
     setIsLoading(true)
     try {
       // If user is authenticated, query their tickets; fallback to list of tickets
@@ -57,14 +58,16 @@ export default function RequesterPortal() {
       setMyTickets(data)
     } catch (err) {
       console.error(err)
+      setHasError(true)
+      setMyTickets([])
     } finally {
       setIsLoading(false)
     }
-  }
+  }, [user?.id])
 
   useEffect(() => {
     loadMyTickets()
-  }, [user])
+  }, [loadMyTickets])
 
   // Requester validates resolution and gives rating
   const handleValidateAndRate = async () => {
@@ -188,7 +191,21 @@ export default function RequesterPortal() {
           Minhas Solicitações Recentes
         </h2>
 
-        {myTickets.length === 0 ? (
+        {hasError ? (
+          <Card>
+            <CardContent className="py-12 text-center space-y-3" role="alert">
+              <AlertCircle className="h-10 w-10 text-rose-500 mx-auto" />
+              <div className="text-base font-medium">Não foi possível carregar seus chamados</div>
+              <p className="text-xs text-muted-foreground max-w-sm mx-auto">
+                Ocorreu um erro de comunicação com o servidor. Tente novamente.
+              </p>
+              <Button onClick={loadMyTickets} className="bg-indigo-600 text-white">
+                <RotateCcw className="mr-2 h-4 w-4" />
+                Tentar novamente
+              </Button>
+            </CardContent>
+          </Card>
+        ) : myTickets.length === 0 ? (
           <Card>
             <CardContent className="py-12 text-center space-y-3">
               <FileText className="h-10 w-10 text-muted-foreground mx-auto" />
